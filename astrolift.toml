@@ -1,0 +1,152 @@
+# fossilrepo.io on Astrolift.
+#
+#   web    StatefulSet: the Django app built from ./Dockerfile, started by
+#          docker/entrypoint.astrolift.sh. gunicorn and the Celery worker
+#          (beat embedded) share one container and the /data volume
+#          (.fossil repositories, media, Git mirrors).
+#   edge   Public Deployment: Caddy proxying to web:8000. Custom domains are
+#          routed only to a public deployment, so the StatefulSet sits behind
+#          this proxy. The platform edge terminates TLS, so the proxy tells
+#          Django the request was HTTPS.
+#   db     StatefulSet: PostgreSQL 16 on its own volume.
+#   redis  Deployment: Celery broker and Django cache, nothing persisted.
+#
+# Secrets, set with `astro app secrets create <KEY> --app fossilrepo --stdin`:
+#   DJANGO_SECRET_KEY  Django signing key. Stored Git mirror credentials are
+#                      encrypted with a key derived from it, so keep it when
+#                      moving the data.
+#   POSTGRES_PASSWORD  Password of the dbadmin role. db creates the role with
+#                      it on its first start; web connects with it.
+
+astrolift_version = 1
+name = "fossilrepo"
+
+[environments.production]
+
+[app]
+slug = "fossilrepo"
+display_name = "fossilrepo"
+
+[[workloads]]
+name = "web"
+kind = "statefulset"
+is_public = false
+replicas = 1
+cpu_request = "250m"
+cpu_limit = "1"
+memory_request = "1Gi"
+memory_limit = "2Gi"
+
+  [[workloads.volumes]]
+  name = "data"
+  kind = "pvc"
+  mount_path = "/data"
+  size = "20Gi"
+
+  [[workloads.containers]]
+  name = "web"
+  is_primary = true
+  port = 8000
+  command = ["/bin/bash", "/app/docker/entrypoint.astrolift.sh"]
+
+    [workloads.containers.env]
+    DJANGO_DEBUG = "false"
+    DJANGO_ALLOWED_HOSTS = "fossilrepo.io,*.fossilrepo.io,*"
+    CSRF_TRUSTED_ORIGINS = "https://fossilrepo.io,https://*.fossilrepo.io"
+    CORS_ALLOWED_ORIGINS = "https://fossilrepo.io"
+    # Plain-HTTP redirects happen at the edge; Django's would also redirect
+    # the kubelet probes, which arrive over plain HTTP.
+    SECURE_SSL_REDIRECT = "false"
+    FROM_EMAIL = "no-reply@fossilrepo.io"
+    POSTGRES_HOST = "db"
+    POSTGRES_PORT = "5432"
+    POSTGRES_DB = "fossilrepo"
+    POSTGRES_USER = "dbadmin"
+    REDIS_URL = "redis://redis:6379/1"
+    CELERY_BROKER = "redis://redis:6379/0"
+
+    [workloads.containers.healthcheck]
+    kind = "tcp"
+    port = 8000
+
+[[workloads]]
+name = "edge"
+kind = "deployment"
+is_public = true
+replicas = 1
+cpu_request = "25m"
+cpu_limit = "250m"
+memory_request = "32Mi"
+memory_limit = "128Mi"
+
+  [[workloads.containers]]
+  name = "edge"
+  is_primary = true
+  image_ref = "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+  port = 8080
+  command = [
+    "caddy", "reverse-proxy",
+    "--from", "http://:8080",
+    "--to", "http://web:8000",
+    "--header-up", "X-Forwarded-Proto: https",
+  ]
+
+    [workloads.containers.healthcheck]
+    kind = "tcp"
+    port = 8080
+
+[[workloads]]
+name = "db"
+kind = "statefulset"
+is_public = false
+replicas = 1
+cpu_request = "100m"
+cpu_limit = "500m"
+memory_request = "256Mi"
+memory_limit = "512Mi"
+
+  [[workloads.volumes]]
+  name = "pgdata"
+  kind = "pvc"
+  mount_path = "/var/lib/postgresql/data"
+  size = "10Gi"
+
+  [[workloads.containers]]
+  name = "db"
+  is_primary = true
+  image_ref = "postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37"
+  port = 5432
+
+    [workloads.containers.env]
+    POSTGRES_DB = "fossilrepo"
+    POSTGRES_USER = "dbadmin"
+    POSTGRES_INITDB_ARGS = "--encoding=UTF8 --locale=C.UTF-8"
+    # A subdirectory, so initdb does not trip over the volume's lost+found.
+    PGDATA = "/var/lib/postgresql/data/pgdata"
+
+    [workloads.containers.healthcheck]
+    kind = "tcp"
+    port = 5432
+
+[[workloads]]
+name = "redis"
+kind = "deployment"
+is_public = false
+replicas = 1
+cpu_request = "25m"
+cpu_limit = "250m"
+memory_request = "32Mi"
+memory_limit = "128Mi"
+
+  [[workloads.containers]]
+  name = "redis"
+  is_primary = true
+  image_ref = "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+  port = 6379
+  # No snapshots. Only cache keys (they carry a TTL) may be evicted, never
+  # the Celery queues.
+  args = ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "volatile-lru"]
+
+    [workloads.containers.healthcheck]
+    kind = "tcp"
+    port = 6379
