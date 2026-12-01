@@ -19,6 +19,14 @@ chown -R app:app /data/repos /data/trash /data/media /data/git-mirrors /data/ssh
 # MEDIA_ROOT is /app/media; keep uploads (release assets) on the volume.
 rm -rf /app/media
 ln -s /data/media /app/media
+# The kubelet makes projected tokens, such as the AWS web identity token the
+# backup task uploads with, readable by the pod's fsGroup only. The volume
+# carries that group, so "app" joins it (never root's group).
+fs_gid=$(stat -c %g /data)
+if [ "$fs_gid" != 0 ]; then
+    getent group "$fs_gid" >/dev/null || groupadd --gid "$fs_gid" pod-fsgroup
+    usermod -aG "$fs_gid" app
+fi
 
 if [ -e /data/.maintenance ]; then
     echo "maintenance: /data/.maintenance exists, not starting the app" >&2

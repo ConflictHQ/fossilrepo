@@ -2,6 +2,7 @@ import logging
 import os
 from pathlib import Path
 
+from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 
 logger = logging.getLogger(__name__)
@@ -257,6 +258,19 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+# --- Backups (core/backup.py) ---
+# BUCKET_* come from an Astrolift object store binding (astrolift.toml).
+# Without a bucket there is no backup schedule.
+
+BACKUP_BUCKET = env_str("BUCKET_NAME", "")
+BACKUP_BUCKET_REGION = env_str("BUCKET_REGION", "")
+BACKUP_BUCKET_PREFIX = env_str("BUCKET_PREFIX", "")
+if BACKUP_BUCKET:
+    CELERY_BEAT_SCHEDULE["core-backup"] = {
+        "task": "core.backup",
+        "schedule": crontab(minute=17, hour=3),  # daily, 03:17 UTC
+    }
 
 # --- CORS ---
 
