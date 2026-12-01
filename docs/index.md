@@ -33,7 +33,7 @@ A Fossil repository is a single SQLite file containing the full VCS history, iss
 === "Fossil"
 
     ```bash
-    fossil clone https://fossilrepo.io/projects/fossilrepo/ fossilrepo.fossil
+    fossil clone https://fossilrepo.io/projects/fossilrepo/fossil/xfer fossilrepo.fossil
     fossil open fossilrepo.fossil --workdir fossilrepo
     cd fossilrepo
 
