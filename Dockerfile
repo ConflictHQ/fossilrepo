@@ -25,8 +25,13 @@ RUN curl -sSL "https://fossil-scm.org/home/tarball/version-${FOSSIL_VERSION}/fos
 
 FROM python:3.12-slim-bookworm
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    postgresql-client ca-certificates zlib1g libssl3 openssh-server git \
+# pg_dump refuses a server newer than itself and bookworm ships PostgreSQL 15,
+# so the 16 client (matching the database) comes from the PostgreSQL apt
+# repository, whose signing key ships in Debian's postgresql-common.
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common ca-certificates \
+    && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+    && apt-get install -y --no-install-recommends \
+    postgresql-client-16 zlib1g libssl3 openssh-server git \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy Fossil binary from builder

@@ -17,6 +17,37 @@
 #                      moving the data.
 #   POSTGRES_PASSWORD  Password of the dbadmin role. db creates the role with
 #                      it on its first start; web connects with it.
+#
+# Backups (core/backup.py): Celery beat in web runs core.backup daily at 03:17
+# UTC. It uploads a pg_dump of the database, a tarball of /data (each .fossil
+# file copied with SQLite's online backup API) and SHA256SUMS to the "backups"
+# object store below, under daily/<date>/ and on Sundays also weekly/<date>/.
+# web reaches the bucket with its own IAM role; there is no stored key. Run one
+# now: astro app exec --app fossilrepo web -- gosu app python manage.py backup
+# Retention is the bucket's lifecycle configuration, set once outside this file
+# (the bucket keeps versions, so deletes and overwrites stay recoverable):
+#   aws s3api put-bucket-lifecycle-configuration --bucket <BUCKET_NAME> \
+#     --lifecycle-configuration '{"Rules": [
+#       {"ID": "daily", "Status": "Enabled", "Filter": {"Prefix": "daily/"}, "Expiration": {"Days": 14}},
+#       {"ID": "weekly", "Status": "Enabled", "Filter": {"Prefix": "weekly/"}, "Expiration": {"Days": 56}},
+#       {"ID": "versions", "Status": "Enabled", "Filter": {}, "Expiration": {"ExpiredObjectDeleteMarker": true},
+#        "NoncurrentVersionExpiration": {"NoncurrentDays": 30},
+#        "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 2}}]}'
+# Deregistering the app with its data deleted also deletes this bucket.
+#
+# Restore one set (D = daily/<date> or weekly/<date>), as root in web-0 in
+# maintenance mode (docker/entrypoint.astrolift.sh):
+#   mkdir -p "/data/.restore/$D" && cd "/data/.restore/$D"
+#   python -c "import boto3, os; c = boto3.client('s3'); [c.download_file(os.environ['BUCKET_NAME'], \
+#     '$D/' + n, n) for n in ('fossilrepo-db.dump', 'fossilrepo-data.tar.gz', 'SHA256SUMS')]"
+#   sha256sum -c SHA256SUMS
+#   for d in repos media git-mirrors ssh-keys trash; do rm -rf "/data/$d"; done
+#   tar -C /data -xzf fossilrepo-data.tar.gz
+#   export PGHOST=db PGUSER=dbadmin PGPASSWORD="$POSTGRES_PASSWORD"
+#   psql -d postgres -c "DROP DATABASE fossilrepo WITH (FORCE)" -c "CREATE DATABASE fossilrepo OWNER dbadmin"
+#   pg_restore --no-owner --no-privileges --single-transaction -d fossilrepo fossilrepo-db.dump
+#   cd / && rm -rf "/data/.restore/$D"
+# then leave maintenance mode.
 
 astrolift_version = 1
 name = "fossilrepo"
@@ -150,3 +181,10 @@ memory_limit = "128Mi"
     [workloads.containers.healthcheck]
     kind = "tcp"
     port = 6379
+
+# Backup destination (see the header). Only web uses it, but the binding stays
+# app-wide: the platform attaches the app's IAM role only for app-wide bindings.
+[[managed_services]]
+kind = "object_store"
+name = "backups"
+variant = "s3"
