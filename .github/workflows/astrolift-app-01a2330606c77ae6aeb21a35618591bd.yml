@@ -1,12 +1,12 @@
 # astrolift-ci-owner: {"app_guid":"01a23306-06c7-7ae6-aeb2-1a35618591bd","organization_id":34,"source_kind":"github","source_repo":"ConflictHQ/fossilrepo"}
 # astrolift-app-id: 01a23306-06c7-7ae6-aeb2-1a35618591bd
 # Managed by Astrolift — do not edit by hand. Re-sync via Settings → CI setup → Sync workflow file.
-# astrolift-managed: template-version=13 sha256=6aadf0983be2708f
+# astrolift-managed: template-version=13 sha256=e1f5834030f6d75e
 name: astrolift deploy
 
 on:
   push:
-    branches: ["chore/astrolift-deploy"]
+    branches: ["main"]
   workflow_dispatch: {}
 
 permissions:
